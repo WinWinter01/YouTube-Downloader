@@ -3,6 +3,7 @@ Download videos or audio from YouTube.
 """
 
 import json
+import os
 import subprocess
 
 import toga
@@ -53,16 +54,7 @@ class YouTubeDownloader(toga.App):
 
     def save_download_history(self, downloaded_file):
         new_data = self.get_data()
-        obj_dict = {
-            "title": downloaded_file.title,
-            "type": downloaded_file.type,
-            "date": downloaded_file.date,
-            "path": downloaded_file.path
-        }
-        if downloaded_file.type == "mp4":
-            obj_dict["quality"] = downloaded_file.quality
-
-        new_data["finished_download"].append(obj_dict)
+        new_data["finished_download"].append(downloaded_file)
         self.write_data(new_data)
 
     def save_browser_choice(self, widget):
@@ -126,10 +118,9 @@ class YouTubeDownloader(toga.App):
         browser = self.selected_browser()
 
         row = self.download_history.data.append({
-            "title": self.video_info["title"],
+            "title": f"{self.video_info["title"]}.mp3",
             "subtitle": "Waiting...",
-            "type": "mp3",
-            "path": output_dir
+            "path": None,
         })
 
         async with self.download_lock:
@@ -143,10 +134,19 @@ class YouTubeDownloader(toga.App):
                         on_progress=report_progress,
                         browser=browser,
                     )
-                    row.title = saved_path.stem
-                    row.date = datetime.datetime.now().strftime("%Y.%m.%d - %H:%M")
-                    row.subtitle = f"{row.type} · {row.date}"
-                    self.save_download_history(row)
+                    obj = {
+                        "title": saved_path.stem,
+                        "type": saved_path.suffix,
+                        "path": str(saved_path),
+                        "date": datetime.datetime.now().strftime("%Y.%m.%d - %H:%M"),
+                    }
+
+                    row.title = f"{saved_path.stem}{saved_path.suffix}"
+                    row.subtitle = obj["date"]
+                    row.path = str(saved_path)
+
+
+                    self.save_download_history(obj)
 
             except Exception as error:
                 row.subtitle = "Failed"
@@ -173,11 +173,9 @@ class YouTubeDownloader(toga.App):
         browser = self.selected_browser()
 
         row = self.download_history.data.append({
-            "title": self.video_info["title"],
+            "title": f"{self.video_info["title"]}.mp4",
             "subtitle": "Waiting...",
-            "type": "mp4",
-            "quality": quality,
-            "path": output_dir
+            "path": None,
         })
 
         async with self.download_lock:
@@ -195,10 +193,18 @@ class YouTubeDownloader(toga.App):
                     on_progress=report_progress,
                     browser=browser,
                 )
-                row.title = saved_path.stem
-                row.date = datetime.datetime.now().strftime("%Y.%m.%d - %H:%M")
-                row.subtitle = f"{row.type} · {row.quality}p · {row.date}"
-                self.save_download_history(row)
+                obj = {
+                    "title": saved_path.stem,
+                    "type": saved_path.suffix,
+                    "path": str(saved_path),
+                    "date": datetime.datetime.now().strftime("%Y.%m.%d - %H:%M"),
+                    "quality": quality,
+                }
+                row.title = f"{saved_path.stem}{saved_path.suffix}"
+                row.subtitle = f"{quality}p · {obj["date"]}"
+                row.path = str(saved_path)
+
+                self.save_download_history(obj)
             except Exception as error:
                 row.subtitle = "Failed"
                 await self.show_download_error(error)
@@ -259,6 +265,33 @@ class YouTubeDownloader(toga.App):
             self.write_data(new_data)
             self.download_path_input.text = str(folder)
             self.update_download_path_status(True)
+
+    async def open_downloaded_file(self, widget, row):
+        try:
+            path = row.path
+            if path is None:
+                return
+            if Path(path).is_file():
+                if current_platform == "windows":
+                    os.startfile(path)
+                elif current_platform == "linux":
+                    subprocess.Popen(["xdg-open", path])
+            else:
+                # deleting an entry if the file no longer exists
+                new_data = self.get_data()
+                for i in new_data["finished_download"]:
+                    if i["path"] == path:
+                        new_data["finished_download"].remove(i)
+                        self.write_data(new_data)
+                        widget.data.remove(row)
+                        break
+        except Exception:
+            await self.main_window.dialog(
+                toga.ErrorDialog(
+                    "Unable to open file",
+                    "Please check that a compatible media player is installed."
+                )
+            )
 
     def startup(self):
         self.get_data()
@@ -324,13 +357,18 @@ class YouTubeDownloader(toga.App):
         self.progress_bar_box = toga.Box(direction=ROW, margin=WIDGETS_MARGIN)
         self.download_progress = toga.ProgressBar(max=100, value=0)
 
-        self.download_history = toga.DetailedList(data=[], flex=1, margin=WIDGETS_MARGIN)
+        self.download_history = toga.DetailedList(data=[], flex=1, margin=WIDGETS_MARGIN, primary_action="Open",
+                                                  on_primary_action=self.open_downloaded_file)
         history = self.get_data()["finished_download"]
         for i in history:
-            self.download_history.data.append({
-                "title": i["title"],
-                "subtitle": f"{i["type"]} · {i["date"]}"
-            })
+            note = {
+                "title": f"{i["title"]}{i["type"]}",
+                "subtitle": i["date"],
+                "path": i["path"]
+            }
+            if i["type"] == ".mp4":
+                note["subtitle"] = f"{i["date"]} - {i["quality"]}"
+            self.download_history.data.append(note)
 
         self.main_box.add(
             self.download_path_box, download_info_box, self.pick_quality_box,
