@@ -1,0 +1,116 @@
+# This project was generated with 0.4.7 using template: https://github.com/beeware/briefcase-template @ v0.4.7
+[tool.briefcase]
+project_name = "youtube-downloader"
+bundle = "com.example"
+version = "0.0.1"
+url = ""
+license = "MIT"
+license-files = ["LICENSE"]
+author = "WinWinter01"
+author_email = "vadymbazalei@gmail.com"
+
+[tool.briefcase.app.youtube_downloader]
+formal_name = "YouTube Downloader"
+description = "Download videos or audio from YouTube."
+long_description = """More details about the app should go here.
+"""
+sources = [
+    "src/youtube_downloader",
+]
+test_sources = [
+    "tests",
+]
+
+requires = [
+    "yt-dlp[default]",
+]
+test_requires = [
+    "pytest",
+]
+
+[tool.briefcase.app.youtube_downloader.macOS]
+universal_build = true
+requires = [
+    "toga-cocoa~=0.5.0",
+    "std-nslog~=2.0.0",
+]
+
+[tool.briefcase.app.youtube_downloader.linux]
+requires = [
+    "toga-qt[pyside6-essentials]~=0.5.0",
+]
+cleanup_paths = ["**/youtube_downloader/native_tools/windows-x86_64"]
+
+[tool.briefcase.app.youtube_downloader.linux.system.debian]
+system_runtime_requires = [
+    "libgl1",
+    "libqt6dbus6",
+    "libqt6gui6",
+    "libxcb-cursor0",
+    "libxcb-icccm4",
+    "libxcb-keysyms1",
+    "libxcb-shape0",
+    "libxkbcommon-x11-0",
+]
+
+[tool.briefcase.app.youtube_downloader.linux.system.rhel]
+system_runtime_requires = ["qt6-qtbase-gui"]
+
+[tool.briefcase.app.youtube_downloader.linux.system.suse]
+system_runtime_requires = ["libgthread-2_0-0", "libQt6Gui6"]
+
+[tool.briefcase.app.youtube_downloader.linux.system.arch]
+system_runtime_requires = ["qt6-base"]
+
+[tool.briefcase.app.youtube_downloader.linux.appimage]
+manylinux = "manylinux_2_34"
+
+[tool.briefcase.app.youtube_downloader.linux.flatpak]
+flatpak_runtime = "org.kde.Platform"
+flatpak_runtime_version = "6.9"
+flatpak_sdk = "org.kde.Sdk"
+
+[tool.briefcase.app.youtube_downloader.windows]
+requires = [
+    "toga-winforms~=0.5.0",
+]
+cleanup_paths = ["**/youtube_downloader/native_tools/linux-x86_64"]
+
+# Mobile deployments
+[tool.briefcase.app.youtube_downloader.iOS]
+requires = [
+    "toga-iOS~=0.5.0",
+]
+
+[tool.briefcase.app.youtube_downloader.android]
+requires = [
+    "toga-android~=0.5.0",
+]
+
+base_theme = "Theme.Material3.Dark"
+primary_color = "#FF942B"
+primary_color_dark = "#101010"
+accent_color = "#FF942B"
+splash_background_color = "#101010"
+
+build_gradle_dependencies = [
+    "com.google.android.material:material:1.13.0",
+    # Needed for DetailedList
+    # "androidx.swiperefreshlayout:swiperefreshlayout:1.1.0",
+    # Needed for MapView
+    # "org.osmdroid:osmdroid-android:6.1.20",
+    # Needed for WebView
+    # "androidx.webkit:webkit:1.15.0",
+]
+
+# Needed for WebView
+# build_gradle_extra_content="""
+# chaquopy.defaultConfig.staticProxy("toga_android.widgets.internal.webview")
+# """
+
+# Web deployments
+[tool.briefcase.app.youtube_downloader.web]
+requires = [
+    "toga-web~=0.5.0",
+]
+
