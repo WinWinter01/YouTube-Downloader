@@ -96,8 +96,8 @@ def _download_with_numbered_names(url, output_dir, options):
 
 def download_video(URL, quality, output_dir, on_progress=None, *, browser=None):
     format_selector = (
-        f"bv[height={quality}][ext=mp4]+ba[ext=m4a]"
-        f"/b[height={quality}][ext=mp4]"
+        f"b[height={quality}][ext=mp4]"
+        f"/bv[height={quality}][ext=mp4]+ba[ext=m4a]"
     )
 
     options = {
