@@ -22,7 +22,7 @@ test_sources = [
 ]
 
 requires = [
-    "yt-dlp[default]",
+    "requests",
 ]
 test_requires = [
     "pytest",
@@ -31,12 +31,14 @@ test_requires = [
 [tool.briefcase.app.youtube_downloader.macOS]
 universal_build = true
 requires = [
+    "yt-dlp[default]",
     "toga-cocoa~=0.5.0",
     "std-nslog~=2.0.0",
 ]
 
 [tool.briefcase.app.youtube_downloader.linux]
 requires = [
+    "yt-dlp[default]",
     "toga-qt[pyside6-essentials]~=0.5.0",
 ]
 cleanup_paths = ["**/youtube_downloader/native_tools/windows-x86_64"]
@@ -72,6 +74,7 @@ flatpak_sdk = "org.kde.Sdk"
 
 [tool.briefcase.app.youtube_downloader.windows]
 requires = [
+    "yt-dlp[default]",
     "toga-winforms~=0.5.0",
 ]
 cleanup_paths = ["**/youtube_downloader/native_tools/linux-x86_64"]
@@ -79,13 +82,25 @@ cleanup_paths = ["**/youtube_downloader/native_tools/linux-x86_64"]
 # Mobile deployments
 [tool.briefcase.app.youtube_downloader.iOS]
 requires = [
+    "yt-dlp[default]",
     "toga-iOS~=0.5.0",
 ]
 
 [tool.briefcase.app.youtube_downloader.android]
 requires = [
+    "yt-dlp==2026.12.6",
+    "yt-dlp-ejs==0.9.0",
     "toga-android~=0.5.0",
 ]
+
+cleanup_paths = [
+    "**/youtube_downloader/native_tools",
+    "**/youtube_downloader/data.json",
+    "**/youtube_downloader/thumbnails",
+]
+build_gradle_extra_content = """
+android.packaging.jniLibs.useLegacyPackaging = true
+"""
 
 base_theme = "Theme.Material3.Dark"
 primary_color = "#FF942B"
@@ -94,9 +109,11 @@ accent_color = "#FF942B"
 splash_background_color = "#101010"
 
 build_gradle_dependencies = [
+    "io.github.junkfood02.youtubedl-android:library:0.18.1",
+    "io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1",
     "com.google.android.material:material:1.13.0",
     # Needed for DetailedList
-    # "androidx.swiperefreshlayout:swiperefreshlayout:1.1.0",
+    "androidx.swiperefreshlayout:swiperefreshlayout:1.1.0",
     # Needed for MapView
     # "org.osmdroid:osmdroid-android:6.1.20",
     # Needed for WebView
@@ -111,6 +128,7 @@ build_gradle_dependencies = [
 # Web deployments
 [tool.briefcase.app.youtube_downloader.web]
 requires = [
+    "yt-dlp[default]",
     "toga-web~=0.5.0",
 ]
 

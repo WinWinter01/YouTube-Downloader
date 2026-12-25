@@ -1,3 +1,5 @@
+from copy import deepcopy
+from yt_dlp.utils import DownloadError
 import platform
 import sys
 from pathlib import Path
@@ -7,6 +9,10 @@ from yt_dlp import YoutubeDL
 OUTPUT_TEMPLATE = "%(title)s.%(ext)s"
 
 def bundled_tool_options():
+    if hasattr(sys, "getandroidapilevel"):
+        from .android import tool_options
+        return tool_options()
+
     machine = platform.machine().lower()
     if sys.platform == "linux" and machine == "x86_64":
         folder = "linux-x86_64"
@@ -79,6 +85,20 @@ def _save_numbered_file(filename, output_dir):
 
 
 def _download_with_numbered_names(url, output_dir, options):
+    if isinstance(url, tuple):
+        link, info = url
+        try:
+            return _save_download(info, output_dir, options.copy())
+        except DownloadError as error:
+            if "HTTP Error 403" not in str(error):
+                raise
+            if options["format"] == "ba":
+                options["format"] = "ba[ext=m4a]/ba"
+            return _save_download(link, output_dir, options)
+    return _save_download(url, output_dir, options)
+
+
+def _save_download(source, output_dir, options):
     output_dir = Path(output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     saved_files = []
@@ -88,7 +108,13 @@ def _download_with_numbered_names(url, output_dir, options):
             lambda filename: saved_files.append(_save_numbered_file(filename, output_dir))
         ]
         with YoutubeDL(options) as ydl:
-            ydl.download([url])
+            if isinstance(source, dict):
+                info = deepcopy(source)
+                for key in ("requested_formats", "requested_downloads", "url"):
+                    info.pop(key, None)
+                ydl.process_ie_result(info, download=True)
+            else:
+                ydl.download([source])
     if not saved_files:
         raise RuntimeError("No file was saved.")
     return saved_files[-1]
