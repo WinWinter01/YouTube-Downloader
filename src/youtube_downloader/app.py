@@ -33,6 +33,18 @@ BROWSER_CHOICES = ["Off", "Firefox", "Chrome", "Chromium", "Edge", "Brave"]
 
 class YouTubeDownloader(toga.App):
 
+    async def on_exit(self):
+        if self.download_lock.locked():
+            await self.main_window.dialog(
+                toga.InfoDialog(
+                    "Download in progress",
+                    "Please wait until the download is finished."
+                )
+            )
+            return False
+
+        return True
+
     def get_data(self):
         try:
             with open(SETTINGS_PATH, "r", encoding="utf-8") as file:
@@ -124,6 +136,8 @@ class YouTubeDownloader(toga.App):
         })
 
         async with self.download_lock:
+            if row not in self.download_history.data:
+                return
             row.subtitle = "MP3 - Downloading 0%"
             self.progress_bar_box.add(self.download_progress)
             try:
@@ -179,6 +193,8 @@ class YouTubeDownloader(toga.App):
         })
 
         async with self.download_lock:
+            if row not in self.download_history.data:
+                return
             row.subtitle = "MP4 - Downloading 0%"
             self.progress_bar_box.add(self.download_progress)
 
@@ -219,16 +235,23 @@ class YouTubeDownloader(toga.App):
             output_dir = self.get_download_dir()
             if output_dir:
                 browser = self.selected_browser()
-                self.video_info = await asyncio.to_thread(downloader.get_video_info, link, browser=browser)
+                video_info = await asyncio.to_thread(downloader.get_video_info, link, browser=browser)
                 if link != self.link_input.value:
                     await self.main_window.dialog(
                         toga.ErrorDialog("Link changed", "Please press Download again.")
                     )
                     return
+                self.video_info = video_info
                 video_audio_choice = self.selection.value
 
                 if video_audio_choice == "VIDEO/mp4":
                     qualities_list = downloader.get_available_video_qualities(self.video_info)
+                    if not qualities_list:
+                        await self.main_window.dialog(toga.ErrorDialog(
+                            "No MP4 formats available",
+                            "This video has no available MP4 quality options."
+                        ))
+                        return
                     self.quality_choose_widget(qualities_list)
                     self.download_btn.on_press = self.download_video
                 if video_audio_choice == "AUDIO/mp3":
@@ -292,6 +315,32 @@ class YouTubeDownloader(toga.App):
                     "Please check that a compatible media player is installed."
                 )
             )
+
+    def fill_download_history(self):
+        history = self.get_data()["finished_download"]
+        for i in history:
+            note = {
+                "title": f"{i["title"]}{i["type"]}",
+                "subtitle": i["date"],
+                "path": i["path"]
+            }
+            if i["type"] == ".mp4":
+                note["subtitle"] = f"{i["date"]} - {i["quality"]}"
+            self.download_history.data.append(note)
+
+    async def cancel_download(self, widget, row):
+        if row.subtitle == "Waiting...":
+            widget.data.remove(row)
+        elif "Downloading" in row.subtitle:
+            await self.main_window.dialog(toga.InfoDialog(
+                "Download in progress",
+                "You can only cancel downloads that are still waiting in the queue."
+            ))
+        else:
+            await self.main_window.dialog(toga.InfoDialog(
+                "Download has already finished",
+                "You can only cancel downloads that are still waiting in the queue."
+            ))
 
     def startup(self):
         self.get_data()
@@ -357,23 +406,17 @@ class YouTubeDownloader(toga.App):
         self.progress_bar_box = toga.Box(direction=ROW, margin=WIDGETS_MARGIN)
         self.download_progress = toga.ProgressBar(max=100, value=0)
 
-        self.download_history = toga.DetailedList(data=[], flex=1, margin=WIDGETS_MARGIN, primary_action="Open",
-                                                  on_primary_action=self.open_downloaded_file)
-        history = self.get_data()["finished_download"]
-        for i in history:
-            note = {
-                "title": f"{i["title"]}{i["type"]}",
-                "subtitle": i["date"],
-                "path": i["path"]
-            }
-            if i["type"] == ".mp4":
-                note["subtitle"] = f"{i["date"]} - {i["quality"]}"
-            self.download_history.data.append(note)
+        self.download_history = toga.DetailedList(data=[], flex=1, margin=WIDGETS_MARGIN,
+                                                  primary_action="Open", on_primary_action=self.open_downloaded_file,
+                                                  secondary_action="Cancel", on_secondary_action=self.cancel_download)
+        self.fill_download_history()
+
 
         self.main_box.add(
             self.download_path_box, download_info_box, self.pick_quality_box,
             self.download_btn_box, self.progress_bar_box, self.download_history
         )
+
         if current_platform in ("linux", "windows") and self.browser_choice.value != "Off":
             self.main_box.insert(2, self.browser_box)
 
