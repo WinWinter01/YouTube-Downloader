@@ -1,5 +1,5 @@
 """
-Download videos or audio from YouTube.
+Download video or audio from YouTube.
 """
 
 import json
@@ -10,11 +10,12 @@ import toga
 import asyncio
 import datetime
 
+from toga import backend
 from toga.platform import current_platform
 from toga.style.pack import COLUMN, ROW
 from pathlib import Path
 
-from .theme import apply_default_theme
+from .theme import apply_default_theme, apply_download_colors
 from . import downloader
 
 WIDGETS_MARGIN = 7
@@ -129,7 +130,7 @@ class YouTubeDownloader(toga.App):
 
         browser = self.selected_browser()
 
-        row = self.download_history.data.append({
+        row = self.download_history.data.insert(0, {
             "title": f"{self.video_info["title"]}.mp3",
             "subtitle": "Waiting...",
             "path": None,
@@ -186,7 +187,7 @@ class YouTubeDownloader(toga.App):
         quality = self.selection_quality.value
         browser = self.selected_browser()
 
-        row = self.download_history.data.append({
+        row = self.download_history.data.insert(0, {
             "title": f"{self.video_info["title"]}.mp4",
             "subtitle": "Waiting...",
             "path": None,
@@ -229,7 +230,6 @@ class YouTubeDownloader(toga.App):
 
     async def get_downloader_obj_inf(self, widget):
         """Fetch video details, then show quality options for MP4 or download the audio."""
-
         link = self.link_input.value
         try:
             output_dir = self.get_download_dir()
@@ -300,14 +300,17 @@ class YouTubeDownloader(toga.App):
                 elif current_platform == "linux":
                     subprocess.Popen(["xdg-open", path])
             else:
+                await self.main_window.dialog(toga.InfoDialog(
+                    "Can't open file",
+                    "the file no longer exists or has been moved."))
                 # deleting an entry if the file no longer exists
-                new_data = self.get_data()
-                for i in new_data["finished_download"]:
-                    if i["path"] == path:
-                        new_data["finished_download"].remove(i)
-                        self.write_data(new_data)
-                        widget.data.remove(row)
-                        break
+                # new_data = self.get_data()
+                # for i in new_data["finished_download"]:
+                #     if i["path"] == path:
+                #         new_data["finished_download"].remove(i)
+                #         self.write_data(new_data)
+                #         widget.data.remove(row)
+                #         break
         except Exception:
             await self.main_window.dialog(
                 toga.ErrorDialog(
@@ -318,7 +321,7 @@ class YouTubeDownloader(toga.App):
 
     def fill_download_history(self):
         history = self.get_data()["finished_download"]
-        for i in history:
+        for i in reversed(history):
             note = {
                 "title": f"{i["title"]}{i["type"]}",
                 "subtitle": i["date"],
@@ -341,6 +344,23 @@ class YouTubeDownloader(toga.App):
                 "Download has already finished",
                 "You can only cancel downloads that are still waiting in the queue."
             ))
+
+    async def delete_download_history(self, widget):
+        has_waiting_files = False
+        for row in self.download_history.data:
+            if row.subtitle == "Waiting...":
+                has_waiting_files = True
+                break
+        if self.download_lock.locked() or has_waiting_files:
+            await self.main_window.dialog(toga.InfoDialog(
+                "Downloads in progress",
+                "Please wait until all downloads are finished before clearing history."
+            ))
+        else:
+            new_data = self.get_data()
+            new_data["finished_download"] = []
+            self.write_data(new_data)
+            self.download_history.data = []
 
     def startup(self):
         self.get_data()
@@ -390,6 +410,9 @@ class YouTubeDownloader(toga.App):
         self.pick_quality_box = toga.Box(direction=ROW, margin=WIDGETS_MARGIN)
         self.selection_quality = toga.Selection(height=48, background_color=SURFACE, color=TEXT)
 
+        self.progress_bar_box = toga.Box(direction=ROW, margin=WIDGETS_MARGIN)
+        self.download_progress = toga.ProgressBar(max=100, value=0, background_color=SURFACE, color=TEXT)
+
         self.download_btn_box = toga.Box(direction=ROW, margin=WIDGETS_MARGIN)
         self.download_btn = toga.Button(
             "Download",
@@ -403,18 +426,18 @@ class YouTubeDownloader(toga.App):
         )
         self.download_btn_box.add(toga.Box(flex=2), self.download_btn, toga.Box(flex=2))
 
-        self.progress_bar_box = toga.Box(direction=ROW, margin=WIDGETS_MARGIN)
-        self.download_progress = toga.ProgressBar(max=100, value=0)
-
-        self.download_history = toga.DetailedList(data=[], flex=1, margin=WIDGETS_MARGIN,
+        self.download_history_box = toga.Box(direction=COLUMN, margin=WIDGETS_MARGIN, flex=1)
+        self.download_history = toga.DetailedList(data=[], flex=1, margin_bottom=WIDGETS_MARGIN,
                                                   primary_action="Open", on_primary_action=self.open_downloaded_file,
-                                                  secondary_action="Cancel", on_secondary_action=self.cancel_download)
+                                                  secondary_action="Cancel", on_secondary_action=self.cancel_download,)
         self.fill_download_history()
-
+        self.delete_history_btn = toga.Button("🗑︎ Clear downloads", background_color=SURFACE, color=ORANGE,
+                                              width=150, on_press=self.delete_download_history)
+        self.download_history_box.add(self.download_history, self.delete_history_btn)
 
         self.main_box.add(
-            self.download_path_box, download_info_box, self.pick_quality_box,
-            self.download_btn_box, self.progress_bar_box, self.download_history
+            self.download_path_box, download_info_box, self.pick_quality_box, self.progress_bar_box,
+            self.download_btn_box, self.download_history_box,
         )
 
         if current_platform in ("linux", "windows") and self.browser_choice.value != "Off":
@@ -430,6 +453,10 @@ class YouTubeDownloader(toga.App):
 
         self.commands.clear()
         self.main_window.show()
+        apply_download_colors(
+            self.download_progress, self.download_history,
+            surface=SURFACE, text=TEXT, accent=ORANGE, accent_text=ORANGE_TEXT,
+        )
 
 def main():
     return YouTubeDownloader()
