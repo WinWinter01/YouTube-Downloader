@@ -17,7 +17,7 @@ from toga.platform import current_platform
 from toga.style.pack import COLUMN, ROW
 from pathlib import Path
 
-from .theme import apply_default_theme, apply_download_colors
+from .theme import apply_default_theme, apply_download_colors, apply_windows_theme
 from . import downloader
 
 if current_platform == "android":
@@ -122,6 +122,8 @@ class YouTubeDownloader(toga.App):
             row.subtitle = "Processing…"
             if current_platform == "android":
                 self.percent.text = ""
+            elif backend == "toga_winforms":
+                self.percent.text = "…"
         if data.get("status") != "downloading":
             return
 
@@ -136,6 +138,9 @@ class YouTubeDownloader(toga.App):
                 if row.subtitle != "Downloading…":
                     row.subtitle = "Downloading…"
                 return
+            if backend == "toga_winforms":
+                percent = min(100, max(0, percent))
+                self.percent.text = f"{percent:.0f}%"
             self.download_progress.value = percent
             if row is not None:
                 row.subtitle = f"Downloading {percent:.1f}%"
@@ -242,11 +247,11 @@ class YouTubeDownloader(toga.App):
                 return
             row.subtitle = "Preparing…"
             self.download_progress.value = 0
-            if current_platform == "android":
-                self.percent.text = ""
-                self.progress_bar_box.add(self.transfer_bar)
-            else:
-                self.progress_bar_box.add(self.download_progress)
+            progress_widget = self.download_progress
+            if current_platform == "android" or backend == "toga_winforms":
+                self.percent.text = "" if current_platform == "android" else "…"
+                progress_widget = self.transfer_bar
+            self.progress_bar_box.add(progress_widget)
 
             """Runs a regular function in a separate thread. This thread downloads the video, 
             while the window thread remains free to respond to clicks and draw the progress bar."""
@@ -293,7 +298,7 @@ class YouTubeDownloader(toga.App):
                 row.path = location
 
                 if thumbnail_path:
-                    row.icon = toga.Icon(thumbnail_path)
+                    row.icon = self.download_icon(thumbnail_path)
                 self.storage.save_download_history(obj)
 
             except TransferStopped:
@@ -304,7 +309,7 @@ class YouTubeDownloader(toga.App):
                 row.subtitle = "Failed"
                 await self.show_download_error(error)
             finally:
-                self.progress_bar_box.remove(self.transfer_bar if current_platform == "android" else self.download_progress)
+                self.progress_bar_box.remove(progress_widget)
 
     async def get_downloader_obj_inf(self, widget):
         """Fetch video details, then show quality options for MP4 or download the audio."""
@@ -428,6 +433,25 @@ class YouTubeDownloader(toga.App):
                 )
             )
 
+    def download_icon(self, thumbnail_path):
+        if not thumbnail_path:
+            return toga.Icon.DEFAULT_ICON
+        path = Path(thumbnail_path)
+        if not path.is_file():
+            return toga.Icon.DEFAULT_ICON
+        if backend == "toga_winforms" and path.suffix.lower() not in {".png", ".bmp", ".ico"}:
+            from PIL import Image
+
+            png = path.with_suffix(".png")
+            try:
+                if not png.is_file() or png.stat().st_mtime < path.stat().st_mtime:
+                    with Image.open(path) as image:
+                        image.convert("RGBA").save(png)
+            except (OSError, ValueError):
+                return toga.Icon.DEFAULT_ICON
+            path = png
+        return toga.Icon(path)
+
     def fill_download_history(self):
         history = self.storage.get_data()["finished_download"]
         for i in reversed(history):
@@ -436,11 +460,23 @@ class YouTubeDownloader(toga.App):
                 "title": f"{i["title"]}{i["type"]}",
                 "subtitle": i["date"],
                 "path": i["path"],
-                "icon": toga.Icon(thumbnail_path) if thumbnail_path else toga.Icon.DEFAULT_ICON,
+                "icon": self.download_icon(thumbnail_path),
             }
             if i["type"] == ".mp4":
                 note["subtitle"] = f"{i["date"]} - {i["quality"]}"
             self.download_history.data.append(note)
+
+    def update_windows_history_actions(self, widget):
+        selected = widget.selection is not None
+        self.open_history_btn.enabled = selected
+        self.cancel_history_btn.enabled = selected
+
+    async def run_windows_history_action(self, widget):
+        history = self.download_history
+        row = history.selection
+        if row is not None:
+            action = self.open_downloaded_file if widget is self.open_history_btn else self.cancel_download
+            await action(history, row)
 
     async def cancel_download(self, widget, row):
         if row.subtitle == "Waiting...":
@@ -509,11 +545,11 @@ class YouTubeDownloader(toga.App):
 
 
         download_info_box = toga.Box(direction=ROW, margin=WIDGETS_MARGIN)
+        selection_colors = {} if backend == "toga_winforms" else {"background_color": SURFACE, "color": TEXT}
         self.selection = toga.Selection(
             items=["▶ .mp4", "♫ .mp3"],
-            height=48, background_color=SURFACE, color=TEXT,
-            margin_right=WIDGETS_MARGIN, on_change=self.remove_quality_widget
-
+            height=48, margin_right=WIDGETS_MARGIN, on_change=self.remove_quality_widget,
+            **selection_colors,
         )
         self.link_input = toga.TextInput(
             placeholder="insert a link", flex=2, height=48, on_change=self.remove_quality_widget,
@@ -524,17 +560,24 @@ class YouTubeDownloader(toga.App):
 
         self.browser_choice = toga.Selection(
             items=BROWSER_CHOICES, value=self.storage.get_data()["browser"],
-            background_color=SURFACE, color=TEXT, on_change = self.storage.save_browser_choice
+            on_change=self.storage.save_browser_choice, **selection_colors,
         )
         self.browser_box = toga.Box(direction=ROW, align_items="center", margin=WIDGETS_MARGIN)
         self.browser_box.add(toga.Label("Use browser sign-in", color=TEXT, margin_right=WIDGETS_MARGIN),
                         self.browser_choice)
 
         self.pick_quality_box = toga.Box(direction=ROW, margin=WIDGETS_MARGIN)
-        self.selection_quality = toga.Selection(height=48, background_color=SURFACE, color=TEXT)
+        self.selection_quality = toga.Selection(height=48, **selection_colors)
 
         self.progress_bar_box = toga.Box(direction=ROW, margin=WIDGETS_MARGIN)
         self.download_progress = toga.ProgressBar(max=100, value=0, background_color=SURFACE, color=TEXT)
+        if backend == "toga_winforms":
+            self.percent = toga.Label(
+                "", width=52, text_align="right", color=ORANGE, font_family="Segoe UI", font_weight="bold",
+            )
+            self.transfer_bar = toga.Box(
+                children=[self.download_progress, self.percent], direction=ROW, align_items="center",
+            )
 
         self.download_btn_box = toga.Box(direction=ROW, margin=WIDGETS_MARGIN)
         self.download_btn = toga.Button(
@@ -556,7 +599,26 @@ class YouTubeDownloader(toga.App):
         self.fill_download_history()
         self.delete_history_btn = toga.Button("🗑︎ Clear downloads", background_color=SURFACE, color=ORANGE,
                                               width=150, on_press=self.delete_download_history)
-        self.download_history_box.add(self.download_history, self.delete_history_btn)
+        self.download_history_box.add(self.download_history)
+        windows_buttons = ()
+        if backend == "toga_winforms":
+            self.open_history_btn = toga.Button(
+                "Open", on_press=self.run_windows_history_action, enabled=False,
+                background_color=SURFACE, color=TEXT, margin_right=WIDGETS_MARGIN,
+            )
+            self.cancel_history_btn = toga.Button(
+                "Cancel", on_press=self.run_windows_history_action, enabled=False,
+                background_color=SURFACE, color=TEXT, margin_right=WIDGETS_MARGIN,
+            )
+            self.delete_history_btn.text = "Clear history"
+            windows_buttons = (self.open_history_btn, self.cancel_history_btn)
+            self.download_history.on_select = self.update_windows_history_actions
+            self.download_history_box.add(toga.Box(
+                children=[*windows_buttons, self.delete_history_btn],
+                direction=ROW, align_items="center",
+            ))
+        else:
+            self.download_history_box.add(self.delete_history_btn)
 
         self.main_box.add(
             self.download_path_box, download_info_box, self.pick_quality_box, self.progress_bar_box,
@@ -566,6 +628,8 @@ class YouTubeDownloader(toga.App):
         if current_platform in ("linux", "windows") and self.browser_choice.value != "Off":
             self.main_box.insert(2, self.browser_box)
 
+        if backend == "toga_winforms":
+            self.icon = Path(__file__).with_name("resources") / "windows-icon.png"
         self.main_window = toga.MainWindow(title=self.formal_name, size=(WINDOW_WIDTH, WINDOW_HEIGHT))
         self.main_window.content = self.main_box
 
@@ -574,10 +638,23 @@ class YouTubeDownloader(toga.App):
 
             about = self.commands[toga.Command.ABOUT]
             about.text = "About"
+            if backend == "toga_winforms":
+                about.icon = self.icon
 
             self.main_window.toolbar.add(about)
 
             self.commands.clear()
+
+        if backend == "toga_winforms":
+            self.loop.call_soon(lambda: apply_windows_theme(
+                self.main_window,
+                buttons=(choose_save_folder_btn, self.download_btn, *windows_buttons, self.delete_history_btn),
+                primary_button=self.download_btn,
+                selections=(self.selection, self.browser_choice, self.selection_quality),
+                link_input=self.link_input,
+                surface=SURFACE,
+                text=TEXT,
+            ))
 
         self.main_window.show()
         apply_download_colors(

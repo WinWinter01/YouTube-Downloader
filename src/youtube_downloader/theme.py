@@ -20,8 +20,80 @@ def apply_default_theme() -> None:
             Application.SetColorMode(SystemColorMode.Dark)
 
 
+def apply_windows_theme(window, *, buttons, primary_button, selections, link_input, surface, text):
+    from ctypes import byref, sizeof, windll
+    from ctypes.wintypes import DWORD, HWND
+
+    import System.Windows.Forms as WinForms
+    from System.Drawing import ColorTranslator
+
+    for widget in (*buttons, *selections, link_input):
+        widget.style.font_family = "Segoe UI"
+        if widget is not primary_button:
+            widget.style.font_size = 11
+
+    for button in buttons:
+        native_button = button._impl.native
+        native_button.UseVisualStyleBackColor = False
+        native_button.FlatStyle = WinForms.FlatStyle.Flat
+        native_button.FlatAppearance.BorderColor = ColorTranslator.FromHtml("#62544A")
+
+    background = ColorTranslator.FromHtml(surface)
+    foreground = ColorTranslator.FromHtml(text)
+    link_input._impl.native.BorderStyle = WinForms.BorderStyle.FixedSingle
+
+    native_window = window._impl.native
+    for strip in (native_window.MainMenuStrip, window._impl.toolbar_native):
+        if strip is not None:
+            if strip.Items.Count == 0:
+                strip.Hide()
+                continue
+            strip.RenderMode = WinForms.ToolStripRenderMode.System
+            strip.GripStyle = WinForms.ToolStripGripStyle.Hidden
+            strip.BackColor = background
+            strip.ForeColor = foreground
+            for item in strip.Items:
+                item.ForeColor = foreground
+    window._impl.resize_content()
+
+    # Windows 11 can color the title bar explicitly. Older builds ignore these attributes.
+    set_attribute = windll.dwmapi.DwmSetWindowAttribute
+    handle = HWND(int(native_window.Handle.ToInt64()))
+    for attribute, color in ((35, background), (36, foreground)):
+        color_ref = DWORD(color.R | (color.G << 8) | (color.B << 16))
+        set_attribute(handle, attribute, byref(color_ref), sizeof(color_ref))
+
+
+def _apply_windows_progress_colors(progress_bar, surface, accent):
+    from ctypes import windll
+    from ctypes.wintypes import HWND, LPCWSTR
+
+    from System.Drawing import ColorTranslator
+    from toga_winforms.libs.user32 import SendMessageW
+
+    pbm_set_background_color = 0x2001
+    pbm_set_bar_color = 0x0409
+    set_window_theme = windll.uxtheme.SetWindowTheme
+    set_window_theme.argtypes = [HWND, LPCWSTR, LPCWSTR]
+    track_color = ColorTranslator.ToWin32(ColorTranslator.FromHtml(surface))
+    fill_color = ColorTranslator.ToWin32(ColorTranslator.FromHtml(accent))
+
+    def color_handle(sender, event):
+        handle = HWND(int(sender.Handle.ToInt64()))
+        # A themed native progress bar ignores the two color messages.
+        set_window_theme(handle, "", "")
+        SendMessageW(handle, pbm_set_background_color, 0, track_color)
+        SendMessageW(handle, pbm_set_bar_color, 0, fill_color)
+
+    progress = progress_bar._impl.native
+    progress.HandleCreated += color_handle
+    if progress.IsHandleCreated:
+        color_handle(progress, None)
+
+
 def apply_download_colors(progress_bar, history, *, surface, text, accent, accent_text):
     if toga.backend == "toga_winforms":
+        _apply_windows_progress_colors(progress_bar, surface, accent)
         history.style.background_color = surface
         history.style.color = text
     elif toga.backend == "toga_qt":

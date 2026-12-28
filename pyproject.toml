@@ -79,6 +79,7 @@ flatpak_runtime_version = "6.9"
 flatpak_sdk = "org.kde.Sdk"
 
 [tool.briefcase.app.youtube_downloader.windows]
+create_desktop_shortcut = true
 requires = [
     "yt-dlp[default]",
     "toga-winforms~=0.5.0",
