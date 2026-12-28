@@ -1,6 +1,7 @@
 # Environment variables
 .venv/
 data.json
+/src/youtube_downloader/thumbnails/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
