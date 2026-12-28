@@ -120,6 +120,8 @@ class YouTubeDownloader(toga.App):
             return
         if data.get("status") == "finished" and row is not None:
             row.subtitle = "Processing…"
+            if current_platform == "android":
+                self.percent.text = ""
         if data.get("status") != "downloading":
             return
 
@@ -127,6 +129,13 @@ class YouTubeDownloader(toga.App):
         total = data.get("total_bytes") or data.get("total_bytes_estimate")
         if total:
             percent = downloaded / total * 100
+            if current_platform == "android":
+                percent = min(100, max(0, percent))
+                self.download_progress.value = percent
+                self.percent.text = f"{percent:.0f}%"
+                if row.subtitle != "Downloading…":
+                    row.subtitle = "Downloading…"
+                return
             self.download_progress.value = percent
             if row is not None:
                 row.subtitle = f"Downloading {percent:.1f}%"
@@ -152,12 +161,7 @@ class YouTubeDownloader(toga.App):
             if self.quality_label in self.pick_quality_box.children:
                 self.pick_quality_box.remove(self.quality_label)
             if self.download_btn.enabled:
-                self.download_btn.text = self.initial_action()
-
-    def initial_action(self):
-        if current_platform == "android" and self.selection.value == "VIDEO/mp4":
-            return "Choose quality"
-        return "Download"
+                self.download_btn.text = "Download"
 
     def downloading_thumbnail(self, url, media_filename):
         if not url:
@@ -202,9 +206,17 @@ class YouTubeDownloader(toga.App):
         # Receives a loop that processes window events
         loop = asyncio.get_running_loop()
 
+        next_update = 0
+
         def report_progress(data):
+            nonlocal next_update
             if cancel.is_set():
                 raise TransferStopped
+            if current_platform == "android" and data.get("status") == "downloading":
+                now = android.monotonic()
+                if now < next_update:
+                    return
+                next_update = now + 0.25
             # It asks the window loop to call self.show_progress in the window's thread.
             loop.call_soon_threadsafe(self.show_progress, data.copy(), row)
 
@@ -230,7 +242,11 @@ class YouTubeDownloader(toga.App):
                 return
             row.subtitle = "Preparing…"
             self.download_progress.value = 0
-            self.progress_bar_box.add(self.download_progress)
+            if current_platform == "android":
+                self.percent.text = ""
+                self.progress_bar_box.add(self.transfer_bar)
+            else:
+                self.progress_bar_box.add(self.download_progress)
 
             """Runs a regular function in a separate thread. This thread downloads the video, 
             while the window thread remains free to respond to clicks and draw the progress bar."""
@@ -288,7 +304,7 @@ class YouTubeDownloader(toga.App):
                 row.subtitle = "Failed"
                 await self.show_download_error(error)
             finally:
-                self.progress_bar_box.remove(self.download_progress)
+                self.progress_bar_box.remove(self.transfer_bar if current_platform == "android" else self.download_progress)
 
     async def get_downloader_obj_inf(self, widget):
         """Fetch video details, then show quality options for MP4 or download the audio."""
@@ -310,7 +326,7 @@ class YouTubeDownloader(toga.App):
                         video_info = await asyncio.to_thread(downloader.get_video_info, link, browser=browser)
                 finally:
                     self.selection.enabled = True
-                    self.download_btn.text = self.initial_action()
+                    self.download_btn.text = "Download"
                     self.download_btn.enabled = True
                 if link != self.link_input.value:
                     await self.main_window.dialog(
@@ -462,7 +478,7 @@ class YouTubeDownloader(toga.App):
 
     def startup(self):
         data_dir = self.paths.data if current_platform == "android" else Path(__file__).parent
-        self.storage = Storage(data_dir)
+        self.storage = Storage(self.paths.data)
 
         self.storage.get_data()
         apply_default_theme()
@@ -500,8 +516,7 @@ class YouTubeDownloader(toga.App):
 
         )
         self.link_input = toga.TextInput(
-            placeholder="Video link", flex=2, height=48, on_change=self.remove_quality_widget,
-            value="" if current_platform == "android" else "https://youtu.be/fXlRjbuXFSg?si=HBeFeMXUy7CvXAOU",
+            placeholder="insert a link", flex=2, height=48, on_change=self.remove_quality_widget,
             background_color=SURFACE, color=TEXT,
         )
         download_info_box.add(self.selection, self.link_input)

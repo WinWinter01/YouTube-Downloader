@@ -43,7 +43,11 @@ requires = [
     "yt-dlp[default]",
     "toga-qt[pyside6-essentials]~=0.5.0",
 ]
-cleanup_paths = ["**/youtube_downloader/native_tools/windows-x86_64"]
+cleanup_paths = [
+    "**/youtube_downloader/native_tools/windows-x86_64",
+    "**/youtube_downloader/data.json",
+    "**/youtube_downloader/thumbnails",
+]
 
 [tool.briefcase.app.youtube_downloader.linux.system.debian]
 system_runtime_requires = [

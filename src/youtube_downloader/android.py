@@ -36,6 +36,7 @@ def tool_options():
     paths.extend(path for path in existing_path.split(os.pathsep) if path and path not in paths)
     os.environ["LD_LIBRARY_PATH"] = os.pathsep.join(paths)
     return {
+        "noprogress": True,
         "ffmpeg_location": str(libraries / "libffmpeg.so"),
         "js_runtimes": {"quickjs": {"path": str(libraries / "libqjs.so")}},
     }
@@ -307,6 +308,25 @@ def style_history(history):
     impl._make_row = render
 
 
+def browse(app, url):
+    app._impl.native.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+
+
+async def check_update(app):
+    import toga
+    from . import releases
+
+    try:
+        tag = await asyncio.to_thread(releases.newer_release, app.version)
+    except (releases.requests.RequestException, ValueError, AttributeError) as error:
+        print(f"Update check skipped: {error}")
+        return
+    if tag and await app.main_window.dialog(toga.ConfirmDialog(
+        "Update available", f"Version {tag} is available. Open GitHub Releases?"
+    )):
+        browse(app, releases.PAGE)
+
+
 def build_window(app):
     import toga
     from toga.style.pack import COLUMN, ROW
@@ -360,26 +380,37 @@ def build_window(app):
     folder.add(choose, app.download_path_input, app.download_path_status)
     app.get_download_dir()
 
-    app.download_btn = toga.Button("Choose quality", height=52, color="#241307",
+    app.download_btn = toga.Button("Download", height=52, color="#241307",
                                    font_size=15, font_weight="bold", on_press=app.get_downloader_obj_inf)
     rounded(app.download_btn, orange)
     app.progress_bar_box = toga.Box(direction=COLUMN, margin_top=8)
     app.lookup_progress = toga.ProgressBar(max=None, height=12)
-    app.download_progress = toga.ProgressBar(max=100, value=0, height=12)
-    header = toga.Box(direction=ROW, align_items="center", margin_top=10, margin_bottom=6)
-    clear = toga.Button("Clear history", on_press=app.delete_download_history,
-                        color=orange, width=116, height=44, font_size=12)
-    rounded(clear, background)
-    header.add(toga.Label("Downloads", color=text, font_size=16, font_weight="bold", flex=1), clear)
+    app.download_progress = toga.ProgressBar(max=100, value=0, height=12, flex=1)
+    app.percent = toga.Label("", width=54, text_align="right", color=orange)
+    app.transfer_bar = toga.Box(children=[app.download_progress, app.percent],
+                                direction=ROW, align_items="center")
     app.download_history = toga.DetailedList(data=[], flex=1,
         primary_action="Open", on_primary_action=app.open_downloaded_file,
         secondary_action="Cancel", on_secondary_action=app.cancel_download)
     style_history(app.download_history)
     app.fill_download_history()
+    async def about(widget):
+        if await app.main_window.dialog(toga.ConfirmDialog(
+            app.formal_name, f"Version {app.version}\n© WinWinter01\n\nOpen project on GitHub?"
+        )):
+            browse(app, app.home_page)
+
+    clear = toga.Button("Clear history", on_press=app.delete_download_history,
+                        color=orange, height=48, font_size=12, flex=1)
+    info = toga.Button("About", on_press=about, color=orange, height=48, font_size=12, flex=1)
+    rounded(clear, surface)
+    rounded(info, surface)
+    footer = toga.Box(children=[clear, info], direction=ROW, gap=12, margin_top=12)
     app.main_box.add(heading, app.link_input, app.selection, folder, app.pick_quality_box,
-                     app.download_btn, app.progress_bar_box, header, app.download_history)
+                     app.download_btn, app.progress_bar_box, app.download_history, footer)
     app.main_window = toga.MainWindow(title=app.formal_name)
     app.main_window.content = toga.Box(children=[app.main_box], direction=COLUMN, background_color=background)
     app.main_window.show()
     app._impl.native.getSupportActionBar().hide()
+    app.update_task = app.loop.create_task(check_update(app))
     app.tools_ready = app.loop.run_in_executor(None, warm_up)
