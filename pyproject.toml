@@ -3,7 +3,7 @@
 project_name = "youtube-downloader"
 bundle = "com.example"
 version = "0.0.1"
-url = ""
+url = "https://github.com/WinWinter01/YouTube-Downloader"
 license = "MIT"
 license-files = ["LICENSE"]
 author = "WinWinter01"
@@ -14,6 +14,8 @@ formal_name = "YouTube Downloader"
 description = "Download videos or audio from YouTube."
 long_description = """More details about the app should go here.
 """
+icon = "icons/youtube_downloader"
+
 sources = [
     "src/youtube_downloader",
 ]

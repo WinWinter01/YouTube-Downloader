@@ -1,5 +1,7 @@
 """Android storage access framework and packaged media tools."""
 import os
+import asyncio
+from time import monotonic
 from pathlib import Path
 from shutil import copyfileobj
 from tempfile import TemporaryDirectory
@@ -39,6 +41,84 @@ def tool_options():
     }
 
 
+class LookupLogger:
+    def __init__(self, update):
+        self.update = update
+
+    def debug(self, message):
+        print(message)
+        if "Solving JS challenges" in message:
+            self.update("Processing player…")
+        elif "Downloading m3u8" in message:
+            self.update("Reading video formats…")
+        elif "Downloading webpage" in message:
+            self.update("Loading video info…")
+
+    warning = error = print
+
+
+def warm_up():
+    """Initialize local tools before the first link is submitted."""
+    from .downloader import YoutubeDL, youtube_options
+
+    try:
+        with YoutubeDL(youtube_options()) as ydl:
+            ydl.get_info_extractor("Youtube")
+    except Exception as error:
+        print(f"Background initialization skipped: {error}")
+
+
+def lookup(link, update):
+    from .downloader import YoutubeDL, youtube_options
+    from yt_dlp.version import __version__
+
+    cache = Path(str(context().getCacheDir().getAbsolutePath())) / "yt-dlp" / __version__
+    # The bundled yt-dlp disables this cache because it has no eviction policy.
+    try:
+        from yt_dlp.extractor.youtube.jsc._builtin.quickjs import QuickJSJCP
+        QuickJSJCP._ENABLE_PREPROCESSED_PLAYER_CACHE = True
+        files = (cache / "challenge-solver").glob("player*.json")
+        for old in sorted(files, key=lambda path: path.stat().st_mtime, reverse=True)[3:]:
+            old.unlink()
+    except (ImportError, OSError) as error:
+        print(f"Player cache: {error}")
+
+    options = youtube_options()
+    options.update(cachedir=str(cache), logger=LookupLogger(update), quiet=True)
+    with YoutubeDL(options) as ydl:
+        return ydl.extract_info(link, download=False)
+
+
+async def video_info(app, link):
+    field = app.link_input._impl.native
+    keyboard = field.getContext().getSystemService("input_method")
+    keyboard.hideSoftInputFromWindow(field.getWindowToken(), 0)
+    cached = getattr(app, "last_lookup", None)
+    if cached and cached[0] == link and monotonic() - cached[1] < 120:
+        return cached[2]
+
+    loop = asyncio.get_running_loop()
+    bar = app.lookup_progress
+    app.progress_bar_box.add(bar)
+    bar.start()
+    app.download_btn.text = "Connecting to YouTube…"
+    started = monotonic()
+
+    def update(message):
+        loop.call_soon_threadsafe(setattr, app.download_btn, "text", message)
+
+    try:
+        await app.tools_ready
+        info = await asyncio.to_thread(lookup, link, update)
+        print(f"Video lookup took {monotonic() - started:.2f}s")
+        if not info.get("is_live") and info.get("formats"):
+            app.last_lookup = (link, monotonic(), info)
+        return info
+    finally:
+        bar.stop()
+        app.progress_bar_box.remove(bar)
+
+
 def document_name(uri):
     resolver = context().getContentResolver()
     cursor = resolver.query(uri, ["_display_name"], None, None, None)
@@ -76,9 +156,9 @@ def choose_folder(app):
             resolver.takePersistableUriPermission(uri, ACCESS)
             address = str(uri.toString())
             name = document_name(root_uri(address))
-            settings = app.get_data()
+            settings = app.storage.get_data()
             settings["save_path"] = address
-            app.write_data(settings)
+            app.storage.write_data(settings)
             app.download_path_input.text = name
             app.update_download_path_status(True)
         except Exception as error:
@@ -284,6 +364,7 @@ def build_window(app):
                                    font_size=15, font_weight="bold", on_press=app.get_downloader_obj_inf)
     rounded(app.download_btn, orange)
     app.progress_bar_box = toga.Box(direction=COLUMN, margin_top=8)
+    app.lookup_progress = toga.ProgressBar(max=None, height=12)
     app.download_progress = toga.ProgressBar(max=100, value=0, height=12)
     header = toga.Box(direction=ROW, align_items="center", margin_top=10, margin_bottom=6)
     clear = toga.Button("Clear history", on_press=app.delete_download_history,
@@ -301,3 +382,4 @@ def build_window(app):
     app.main_window.content = toga.Box(children=[app.main_box], direction=COLUMN, background_color=background)
     app.main_window.show()
     app._impl.native.getSupportActionBar().hide()
+    app.tools_ready = app.loop.run_in_executor(None, warm_up)

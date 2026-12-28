@@ -20,21 +20,10 @@ from pathlib import Path
 from .theme import apply_default_theme, apply_download_colors
 from . import downloader
 
-WIDGETS_MARGIN = 7
 if current_platform == "android":
     from . import android
 
-
-class TransferStopped(Exception):
-    pass
-
-
-def download_to_folder(function, folder, *args, **kwargs):
-    if current_platform == "android":
-        return android.download(function, folder, *args, **kwargs)
-    path = function(*args, output_dir=folder, **kwargs)
-    return path, str(path)
-
+WIDGETS_MARGIN = 7
 WINDOW_WIDTH = 500
 WINDOW_HEIGHT = 600
 
@@ -46,19 +35,20 @@ ORANGE_TEXT = "#1C1005"
 
 BROWSER_CHOICES = ["Off", "Firefox", "Chrome", "Chromium", "Edge", "Brave"]
 
-class YouTubeDownloader(toga.App):
+class TransferStopped(Exception):
+    pass
 
-    async def on_exit(self):
-        if self.download_lock.locked():
-            await self.main_window.dialog(
-                toga.InfoDialog(
-                    "Download in progress",
-                    "Please wait until the download is finished."
-                )
-            )
-            return False
+def download_to_folder(function, folder, *args, **kwargs):
+    if current_platform == "android":
+        return android.download(function, folder, *args, **kwargs)
+    path = function(*args, output_dir=folder, **kwargs)
+    return path, str(path)
 
-        return True
+class Storage:
+    def __init__(self, data_dir):
+        data_dir.mkdir(parents=True, exist_ok=True)
+        self.settings_path = data_dir / "data.json"
+        self.thumbnails_dir = data_dir / "thumbnails"
 
     def get_data(self):
         try:
@@ -88,6 +78,20 @@ class YouTubeDownloader(toga.App):
         new_data = self.get_data()
         new_data["browser"] = widget.value
         self.write_data(new_data)
+        
+class YouTubeDownloader(toga.App):
+
+    async def on_exit(self):
+        if self.download_lock.locked():
+            await self.main_window.dialog(
+                toga.InfoDialog(
+                    "Download in progress",
+                    "Please wait until the download is finished."
+                )
+            )
+            return False
+
+        return True
 
     def selected_browser(self):
         if current_platform == "android" or self.browser_box not in self.main_box.children:
@@ -169,95 +173,28 @@ class YouTubeDownloader(toga.App):
         if not response.ok or not extension:
             return
 
-        self.thumbnails_dir.mkdir(exist_ok=True)
+        thumbnails_dir = self.storage.thumbnails_dir
+        thumbnails_dir.mkdir(exist_ok=True)
         if current_platform == "android":
             try:
-                return android.save_thumbnail(response.content, self.thumbnails_dir / f"{media_filename}.png")
+                return android.save_thumbnail(response.content, thumbnails_dir / f"{media_filename}.png")
             except Exception as error:
                 print(f"Could not save thumbnail: {error}")
                 return None
         if backend == "toga_qt" and extension == ".webp":
             from PySide6.QtGui import QImage
 
-            thumbnail = self.thumbnails_dir / f"{media_filename}.png"
+            thumbnail = thumbnails_dir / f"{media_filename}.png"
             image = QImage.fromData(response.content)
             if image.isNull() or not image.save(str(thumbnail)):
                 return None
             return str(thumbnail)
         else:
-            thumbnail = self.thumbnails_dir / f"{media_filename}{extension}"
+            thumbnail = thumbnails_dir / f"{media_filename}{extension}"
             thumbnail.write_bytes(response.content)
             return str(thumbnail)
 
-    async def download_audio(self, link, output_dir):
-        # Receives a loop that processes window events
-        loop = asyncio.get_running_loop()
-
-        def report_progress(data):
-            if cancel.is_set():
-                raise TransferStopped
-            # It asks the window loop to call self.show_progress in the window's thread.
-            loop.call_soon_threadsafe(self.show_progress, data.copy(), row)
-
-        browser = self.selected_browser()
-
-        cancel = Event()
-        source = (link, self.video_info) if current_platform == "android" else link
-        row = self.download_history.data.insert(0, {
-            "cancel_event": cancel,
-            "title": f"{self.video_info["title"]}.mp3",
-            "subtitle": "Waiting...",
-            "path": None,
-            "icon": toga.Icon.DEFAULT_ICON,
-        })
-        thumbnail_url = self.video_info.get("thumbnail")
-
-        async with self.download_lock:
-            if row not in self.download_history.data:
-                return
-            row.subtitle = "Preparing audio…"
-            self.download_progress.value = 0
-            self.progress_bar_box.add(self.download_progress)
-            try:
-                    saved_path, location = await asyncio.to_thread(
-                        download_to_folder, downloader.download_audio, output_dir,
-                        source,
-                        on_progress=report_progress,
-                        browser=browser,
-                    )
-                    row.subtitle = "Saving thumbnail…"
-                    thumbnail_path = await asyncio.to_thread(
-                        self.downloading_thumbnail,
-                        thumbnail_url,
-                        saved_path.name,
-                    )
-
-                    obj = {
-                        "title": saved_path.stem,
-                        "type": saved_path.suffix,
-                        "path": location,
-                        "date": datetime.datetime.now().strftime("%Y.%m.%d - %H:%M"),
-                        "thumbnail": thumbnail_path
-                    }
-
-                    row.title = f"{saved_path.stem}{saved_path.suffix}"
-                    row.subtitle = obj["date"]
-                    row.path = location
-                    if thumbnail_path:
-                        row.icon = toga.Icon(thumbnail_path)
-                    self.save_download_history(obj)
-
-            except TransferStopped:
-                self.download_history.data.remove(row)
-            except Exception as error:
-                row.subtitle = "Failed"
-                await self.show_download_error(error)
-            finally:
-                self.progress_bar_box.remove(self.download_progress)
-
-    async def download_video(self, widget):
-        """Download the video at the selected quality."""
-
+    async def download(self, widget=None, *, download_video=True):
         output_dir = self.get_download_dir()
         if output_dir is None:
             return
@@ -271,42 +208,54 @@ class YouTubeDownloader(toga.App):
             # It asks the window loop to call self.show_progress in the window's thread.
             loop.call_soon_threadsafe(self.show_progress, data.copy(), row)
 
-        link = self.link_input.value
-        quality = self.selection_quality.value
         browser = self.selected_browser()
+        if download_video:
+            quality = self.selection_quality.value
+        link = self.link_input.value
 
         cancel = Event()
         source = (link, self.video_info) if current_platform == "android" else link
+        extension = ".mp4" if download_video else ".mp3"
         row = self.download_history.data.insert(0, {
             "cancel_event": cancel,
-            "title": f"{self.video_info["title"]}.mp4",
+            "title": f"{self.video_info["title"]}{extension}",
             "subtitle": "Waiting...",
             "path": None,
             "icon": toga.Icon.DEFAULT_ICON,
         })
         thumbnail_url = self.video_info.get("thumbnail")
+
         async with self.download_lock:
             if row not in self.download_history.data:
                 return
-            row.subtitle = "Preparing video…"
+            row.subtitle = "Preparing…"
             self.download_progress.value = 0
             self.progress_bar_box.add(self.download_progress)
 
             """Runs a regular function in a separate thread. This thread downloads the video, 
             while the window thread remains free to respond to clicks and draw the progress bar."""
             try:
-                saved_path, location = await asyncio.to_thread(
-                    download_to_folder, downloader.download_video, output_dir,
-                    source,
-                    quality,
-                    on_progress=report_progress,
-                    browser=browser,
-                )
+                if download_video:
+                    saved_path, location = await asyncio.to_thread(
+                        download_to_folder, downloader.download_video, output_dir,
+                        source,
+                        quality,
+                        on_progress=report_progress,
+                        browser=browser
+                    )
+                else:
+                    saved_path, location = await asyncio.to_thread(
+                        download_to_folder, downloader.download_audio, output_dir,
+                        source,
+                        on_progress=report_progress,
+                        browser=browser
+                    )
+
                 row.subtitle = "Saving thumbnail…"
                 thumbnail_path = await asyncio.to_thread(
                     self.downloading_thumbnail,
                     thumbnail_url,
-                    saved_path.name,
+                    saved_path.name
                 )
 
                 obj = {
@@ -314,18 +263,28 @@ class YouTubeDownloader(toga.App):
                     "type": saved_path.suffix,
                     "path": location,
                     "date": datetime.datetime.now().strftime("%Y.%m.%d - %H:%M"),
-                    "quality": quality,
-                    "thumbnail": thumbnail_path
+                    "thumbnail": thumbnail_path,
                 }
+                if download_video:
+                    obj["quality"] = quality
+
+
                 row.title = f"{saved_path.stem}{saved_path.suffix}"
-                row.subtitle = f"{quality}p · {obj["date"]}"
+                if download_video:
+                    row.subtitle = f"{quality}p · {obj["date"]}"
+                else:
+                    row.subtitle = obj["date"]
                 row.path = location
+
                 if thumbnail_path:
                     row.icon = toga.Icon(thumbnail_path)
-                self.save_download_history(obj)
+                self.storage.save_download_history(obj)
+
             except TransferStopped:
                 self.download_history.data.remove(row)
             except Exception as error:
+                if current_platform == "android":
+                    self.last_lookup = None
                 row.subtitle = "Failed"
                 await self.show_download_error(error)
             finally:
@@ -343,12 +302,12 @@ class YouTubeDownloader(toga.App):
                 browser = self.selected_browser()
                 self.download_btn.enabled = False
                 self.download_btn.text = "Loading video info…"
-                if current_platform == "android":
-                    self.selection.enabled = False
-                    if self.selection.value == "VIDEO/mp4":
-                        self.download_btn.text = "Finding video qualities…"
                 try:
-                    video_info = await asyncio.to_thread(downloader.get_video_info, link, browser=browser)
+                    if current_platform == "android":
+                        self.selection.enabled = False
+                        video_info = await android.video_info(self, link)
+                    else:
+                        video_info = await asyncio.to_thread(downloader.get_video_info, link, browser=browser)
                 finally:
                     self.selection.enabled = True
                     self.download_btn.text = self.initial_action()
@@ -370,11 +329,12 @@ class YouTubeDownloader(toga.App):
                         ))
                         return
                     self.quality_choose_widget(qualities_list)
-                    self.download_btn.on_press = self.download_video
+                    self.download_btn.on_press = self.download
                     if current_platform == "android":
                         self.download_btn.text = "Download video"
                 elif video_audio_choice in ("AUDIO/mp3", "♫ .mp3"):
-                    await self.download_audio(link, output_dir)
+                    #await self.download_audio(link, output_dir)
+                    await self.download(download_video=False)
 
         except Exception as error:
             await self.show_download_error(error)
@@ -390,7 +350,7 @@ class YouTubeDownloader(toga.App):
 
     def get_download_dir(self):
         """Return the saved folder if it still exists."""
-        path = self.get_data()["save_path"]
+        path = self.storage.get_data()["save_path"]
         if current_platform == "android":
             name = android.folder_name(path)
             self.update_download_path_status(bool(name))
@@ -410,9 +370,9 @@ class YouTubeDownloader(toga.App):
         choose_folder_dialog = toga.SelectFolderDialog("Choose a download folder")
         folder = await self.main_window.dialog(choose_folder_dialog)
         if folder is not None:
-            new_data = self.get_data()
+            new_data = self.storage.get_data()
             new_data["save_path"] = str(folder)
-            self.write_data(new_data)
+            self.storage.write_data(new_data)
             self.download_path_input.text = str(folder)
             self.update_download_path_status(True)
 
@@ -437,11 +397,11 @@ class YouTubeDownloader(toga.App):
                     "Can't open file",
                     "the file no longer exists or has been moved."))
                 # deleting an entry if the file no longer exists
-                # new_data = self.get_data()
+                # new_data = self.storage.get_data()
                 # for i in new_data["finished_download"]:
                 #     if i["path"] == path:
                 #         new_data["finished_download"].remove(i)
-                #         self.write_data(new_data)
+                #         self.storage.write_data(new_data)
                 #         widget.data.remove(row)
                 #         break
         except Exception:
@@ -453,7 +413,7 @@ class YouTubeDownloader(toga.App):
             )
 
     def fill_download_history(self):
-        history = self.get_data()["finished_download"]
+        history = self.storage.get_data()["finished_download"]
         for i in reversed(history):
             thumbnail_path = i.get("thumbnail")
             note = {
@@ -495,17 +455,16 @@ class YouTubeDownloader(toga.App):
                 "Please wait until all downloads are finished before clearing history."
             ))
         else:
-            new_data = self.get_data()
+            new_data = self.storage.get_data()
             new_data["finished_download"] = []
-            self.write_data(new_data)
+            self.storage.write_data(new_data)
             self.download_history.data = []
 
     def startup(self):
         data_dir = self.paths.data if current_platform == "android" else Path(__file__).parent
-        data_dir.mkdir(parents=True, exist_ok=True)
-        self.settings_path = data_dir / "data.json"
-        self.thumbnails_dir = data_dir / "thumbnails"
-        self.get_data()
+        self.storage = Storage(data_dir)
+
+        self.storage.get_data()
         apply_default_theme()
         icon_default = ""
         self.download_lock = asyncio.Lock()
@@ -549,8 +508,8 @@ class YouTubeDownloader(toga.App):
 
 
         self.browser_choice = toga.Selection(
-            items=BROWSER_CHOICES, value=self.get_data()["browser"],
-            background_color=SURFACE, color=TEXT, on_change = self.save_browser_choice
+            items=BROWSER_CHOICES, value=self.storage.get_data()["browser"],
+            background_color=SURFACE, color=TEXT, on_change = self.storage.save_browser_choice
         )
         self.browser_box = toga.Box(direction=ROW, align_items="center", margin=WIDGETS_MARGIN)
         self.browser_box.add(toga.Label("Use browser sign-in", color=TEXT, margin_right=WIDGETS_MARGIN),
@@ -575,7 +534,7 @@ class YouTubeDownloader(toga.App):
         )
         self.download_btn_box.add(toga.Box(flex=2), self.download_btn, toga.Box(flex=2))
 
-        self.download_history_box = toga.Box(direction=COLUMN, margin=WIDGETS_MARGIN, flex=1)
+        self.download_history_box = toga.Box(direction=COLUMN, margin=WIDGETS_MARGIN, flex=1, align_items="center")
         self.download_history = toga.DetailedList(data=[], flex=1, margin_bottom=WIDGETS_MARGIN,
                                                   primary_action="Open", on_primary_action=self.open_downloaded_file,
                                                   secondary_action="Cancel", on_secondary_action=self.cancel_download,)
@@ -596,12 +555,15 @@ class YouTubeDownloader(toga.App):
         self.main_window.content = self.main_box
 
         if current_platform != "android":
-            cmd1 = toga.Command(None, text="Settings", tooltip="Configure program", icon=icon_default)
-            cmd2 = toga.Command(None, text="About", tooltip="Show info about program", icon=icon_default)
-            self.commands.add(cmd1, cmd2)
-            self.main_window.toolbar.add(cmd1, cmd2)
+            #settings = toga.Command(None, text="Settings", tooltip="Configure program")
+
+            about = self.commands[toga.Command.ABOUT]
+            about.text = "About"
+
+            self.main_window.toolbar.add(about)
 
             self.commands.clear()
+
         self.main_window.show()
         apply_download_colors(
             self.download_progress, self.download_history,
@@ -609,4 +571,4 @@ class YouTubeDownloader(toga.App):
         )
 
 def main():
-    return YouTubeDownloader()
+    return YouTubeDownloader(home_page="https://github.com/WinWinter01/YouTube-Downloader")
