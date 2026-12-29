@@ -1,0 +1,144 @@
+name: App startup
+
+on:
+  push:
+    branches: [main, ci/platform-startup]
+  workflow_dispatch:
+  schedule:
+    - cron: '23 15 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: ${{ matrix.os }} startup
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux
+          - os: windows-2022
+            platform: windows
+    env:
+      APP_PLATFORM: ${{ matrix.platform }}
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Install Qt runtime libraries on Ubuntu
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0
+      - name: Install app dependencies
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          config = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          app = config["tool"]["briefcase"]["app"]["youtube_downloader"]
+          dependencies = app["requires"] + app[os.environ["APP_PLATFORM"]]["requires"]
+          subprocess.run([sys.executable, "-m", "pip", "install", *dependencies], check=True)
+          PY
+      - name: Open and verify the main window
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python - <<'PY'
+          import os
+
+          from youtube_downloader.app import YouTubeDownloader
+
+          class StartupCheck(YouTubeDownloader):
+              def startup(self):
+                  super().startup()
+                  self.loop.call_later(1, self.check_window)
+
+              def check_window(self):
+                  visible = self.main_window.visible
+                  print("The main window opened" if visible else "The main window is hidden", flush=True)
+                  # This process tests startup only; end it after observing the window.
+                  os._exit(0 if visible else 1)
+
+          app = StartupCheck(formal_name="YouTube Downloader", app_id="com.example.youtube_downloader")
+          app.main_loop()
+          raise SystemExit("The app exited before the startup check completed")
+          PY
+
+  android:
+    name: Android startup (API 35)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build test APK
+        run: |
+          python -m pip install briefcase==0.4.8
+          briefcase package android -p debug-apk --no-input
+      - name: Enable hardware acceleration for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Prepare the Android startup check
+        run: |
+          cat > "$RUNNER_TEMP/check-android-startup.sh" <<'SH'
+          shopt -s nullglob
+          apks=(dist/*.apk)
+          if (( ${#apks[@]} != 1 )); then
+            echo "Expected exactly one test APK in dist/"
+            exit 1
+          fi
+          adb shell wm size 1080x2280
+          adb shell wm density 420
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb install "${apks[0]}"
+          adb logcat -c
+          package=com.example.youtube_downloader
+          adb shell am start -W -n "$package/org.beeware.android.MainActivity"
+          for attempt in {1..12}; do
+            if adb shell uiautomator dump /sdcard/startup.xml &&
+               adb pull /sdcard/startup.xml "$RUNNER_TEMP/startup.xml" &&
+               grep -qiE '(text|content-desc)="(Choose folder|Download)"' "$RUNNER_TEMP/startup.xml" &&
+               grep -qF "package=\"$package\"" "$RUNNER_TEMP/startup.xml"; then
+              adb shell pidof "$package"
+              echo "The Android main screen opened"
+              exit 0
+            fi
+            sleep 2
+          done
+          if [[ -f "$RUNNER_TEMP/startup.xml" ]]; then
+            cat "$RUNNER_TEMP/startup.xml"
+          fi
+          adb logcat -d -s AndroidRuntime python.stdout python.stderr ActivityTaskManager
+          echo "The Android main screen did not appear"
+          exit 1
+          SH
+      - name: Verify the Android main screen opens
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: bash "$RUNNER_TEMP/check-android-startup.sh"
