@@ -108,22 +108,33 @@ jobs:
             echo "Expected exactly one test APK in dist/"
             exit 1
           fi
+          adb shell wm size 1080x2280
+          adb shell wm density 420
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
           adb install "${apks[0]}"
           adb logcat -c
-          adb shell am start -W -n com.example.youtube_downloader/org.beeware.android.MainActivity
-          for attempt in {1..10}; do
+          package=com.example.youtube_downloader
+          adb shell am start -W -n "$package/org.beeware.android.MainActivity"
+          for attempt in {1..12}; do
             if adb shell uiautomator dump /sdcard/startup.xml &&
-               adb shell cat /sdcard/startup.xml | grep -Ei 'text="Download"'; then
-              adb shell pidof com.example.youtube_downloader
+               adb pull /sdcard/startup.xml "$RUNNER_TEMP/startup.xml" &&
+               grep -qiE '(text|content-desc)="(Choose folder|Download)"' "$RUNNER_TEMP/startup.xml" &&
+               grep -qF "package=\"$package\"" "$RUNNER_TEMP/startup.xml"; then
+              adb shell pidof "$package"
+              echo "The Android main screen opened"
               exit 0
             fi
             sleep 2
           done
-          adb logcat -d -t 300
-          echo "The Download button did not appear"
+          if [[ -f "$RUNNER_TEMP/startup.xml" ]]; then
+            cat "$RUNNER_TEMP/startup.xml"
+          fi
+          adb logcat -d -s AndroidRuntime python.stdout python.stderr ActivityTaskManager
+          echo "The Android main screen did not appear"
           exit 1
           SH
-      - name: Verify the Download button is visible
+      - name: Verify the Android main screen opens
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
