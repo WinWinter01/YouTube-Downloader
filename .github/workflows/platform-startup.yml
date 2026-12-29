@@ -57,24 +57,24 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: |
           python - <<'PY'
+          import os
+
           from youtube_downloader.app import YouTubeDownloader
 
           class StartupCheck(YouTubeDownloader):
-              window_opened = False
-
               def startup(self):
                   super().startup()
                   self.loop.call_later(1, self.check_window)
 
               def check_window(self):
-                  self.window_opened = self.main_window.visible
-                  self.exit()
+                  visible = self.main_window.visible
+                  print("The main window opened" if visible else "The main window is hidden", flush=True)
+                  # This process tests startup only; end it after observing the window.
+                  os._exit(0 if visible else 1)
 
           app = StartupCheck(formal_name="YouTube Downloader", app_id="com.example.youtube_downloader")
           app.main_loop()
-          if not app.window_opened:
-              raise SystemExit("The main window did not open")
-          print("The main window opened")
+          raise SystemExit("The app exited before the startup check completed")
           PY
 
   android:
